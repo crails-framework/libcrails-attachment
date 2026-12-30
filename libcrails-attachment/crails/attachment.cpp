@@ -41,6 +41,7 @@ void Attachment::use_filesystem(const std::string& filepath)
   {
     if (length() > 0)
       cleanup_files();
+    name = name.substr(0, name.find(separator));
     extension = find_extension_in_filename(filepath);
     mimetype = ::get_mimetype(filepath);
     generate_uid();
@@ -64,6 +65,7 @@ void Attachment::link_to(const Attachment& other)
         "failed to create symlink: " + status.message()
       );
     }
+    after_link();
   }
 }
 
@@ -73,6 +75,7 @@ void Attachment::use_uploaded_file(const Crails::Params::File* file)
   {
     if (length() > 0)
       cleanup_files();
+    name = name.substr(0, name.find(separator));
     extension = find_extension_in_filename(file->name);
     mimetype = file->mimetype;
     generate_uid();
@@ -90,6 +93,8 @@ void Attachment::cleanup_files()
 
   if (filesystem::is_regular_file(path) || filesystem::is_symlink(path))
     filesystem::remove(path);
+  filesystem::remove(path + ".tmp");
+  remove_derived_files();
 }
 
 void Attachment::new_uid()
@@ -154,10 +159,97 @@ std::string Attachment::get_filename() const
   return name + '.' + extension;
 }
 
+static bool is_taken(const string& directory, const string& name)
+{
+  error_code error;
+
+  for (const auto& entry : filesystem::directory_iterator(directory, error))
+  {
+    const string filename = entry.path().filename().string();
+
+    if (filename.rfind(name + '.', 0) == 0 || filename.rfind(name + separator, 0) == 0)
+      return true;
+  }
+  return false;
+}
+
 void Attachment::use_name(const std::string& value)
 {
-  const auto old_path = get_filepath();
+  if (value.empty() || value.find_first_of("/~") != string::npos)
+    throw boost_ext::invalid_argument("invalid attachment name `" + value + '`');
+  if (value != name.substr(0, name.find(separator)))
+  {
+    if (is_taken(get_store_path(), value))
+      throw boost_ext::runtime_error("an attachment named `" + value + "` already exists");
+    rename_to(value + (get_suffix().empty() ? string() : separator + get_suffix()));
+  }
+}
 
-  name = value;
+void Attachment::rename_to(const std::string& new_name)
+{
+  const string old_path = get_filepath();
+  const vector<string> derived_files = find_derived_files();
+  const size_t prefix_length = name.length();
+
+  name = new_name;
   filesystem::rename(old_path, get_filepath());
+  for (const string& file : derived_files)
+  {
+    const string rest = filesystem::path(file).filename().string().substr(prefix_length);
+
+    filesystem::rename(file, get_store_path() + '/' + name + rest);
+  }
+  std::string::operator=(name + '.' + mimetype + '.' + extension);
+}
+
+void Attachment::set_suffix(const std::string& suffix)
+{
+  remove_derived_files();
+  rename_to(name.substr(0, name.find(separator)) + separator + suffix);
+}
+
+string Attachment::get_suffix() const
+{
+  const auto position = name.find(separator);
+
+  return position == string::npos ? string() : name.substr(position + 1);
+}
+
+string Attachment::get_derived_filepath(const std::string& filename) const
+{
+  return get_store_path() + '/' + name + separator + filename;
+}
+
+string Attachment::get_derived_url(const std::string& filename) const
+{
+  const string url = get_url();
+
+  return url.substr(0, url.rfind('/') + 1) + name + separator + filename;
+}
+
+// This reads the whole directory: for deletions and renames, never for rendering
+vector<string> Attachment::find_derived_files() const
+{
+  vector<string> files;
+  error_code error;
+
+  if (!name.empty())
+  {
+    for (const auto& entry : filesystem::directory_iterator(get_store_path(), error))
+    {
+      if (entry.path().filename().string().rfind(name + separator, 0) == 0)
+        files.push_back(entry.path().string());
+    }
+  }
+  return files;
+}
+
+void Attachment::remove_derived_files() const
+{
+  for (const string& file : find_derived_files())
+  {
+    error_code error;
+
+    filesystem::remove(file, error);
+  }
 }
