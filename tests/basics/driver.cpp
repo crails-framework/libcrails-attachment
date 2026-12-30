@@ -158,6 +158,8 @@ static void test_links()
   assert(target.links == 1);
   target.cleanup_files();
   assert(filesystem::exists(source.get_filepath()));
+  source.link_to(source); // must not replace the file with a link to itself
+  assert(read(source.get_filepath()) == "linked");
   source.cleanup_files();
   assert(count_files() == 0);
 }

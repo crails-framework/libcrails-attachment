@@ -53,7 +53,7 @@ void Attachment::use_filesystem(const std::string& filepath)
 
 void Attachment::link_to(const Attachment& other)
 {
-  if (length() > 0)
+  if (length() > 0 && get_filepath() != other.get_filepath())
   {
     error_code status;
 
