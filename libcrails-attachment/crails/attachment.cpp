@@ -1,7 +1,5 @@
 #include "attachment.hpp"
 #include <crails/utils/random_string.hpp>
-#include <crails/utils/split.hpp>
-#include <crails/utils/join.hpp>
 #include <filesystem>
 #include <crails/logger.hpp>
 #include <crails/server.hpp>
@@ -10,19 +8,21 @@
 using namespace std;
 using namespace Crails;
 
+// The uid is `<name>.<mimetype>.<extension>`. Both the name and the mimetype may hold
+// dots: the mimetype starts at the last dot before its '/'.
 Attachment::Attachment(const string& uid) : std::string(uid)
 {
-  list<string> parts = split(uid, '.');
+  const auto extension_dot = uid.rfind('.');
+  const auto slash = uid.find('/');
+  auto mimetype_dot = string::npos;
 
-  if (parts.size() >= 3)
+  if (extension_dot != string::npos && extension_dot > 0)
+    mimetype_dot = uid.rfind('.', slash < extension_dot ? slash : extension_dot - 1);
+  if (mimetype_dot != string::npos)
   {
-    auto part = parts.rbegin();
-
-    extension = *part++;
-    mimetype  = *part;
-    for (int i = 0 ; i < 2 ; ++i)
-      parts.erase(std::next(parts.rbegin()).base());
-    name = join(parts, '.');
+    name      = uid.substr(0, mimetype_dot);
+    mimetype  = uid.substr(mimetype_dot + 1, extension_dot - mimetype_dot - 1);
+    extension = uid.substr(extension_dot + 1);
   }
   else
     name = uid;
@@ -167,7 +167,7 @@ static bool is_taken(const string& directory, const string& name)
   {
     const string filename = entry.path().filename().string();
 
-    if (filename.rfind(name + '.', 0) == 0 || filename.rfind(name + separator, 0) == 0)
+    if (filename.rfind(name + '.', 0) == 0 || filename.rfind(name + Attachment::separator, 0) == 0)
       return true;
   }
   return false;
